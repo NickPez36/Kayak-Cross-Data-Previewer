@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Google Sheet Data Table</title>
+    <!-- 1. Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- (Chart.js removed) -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                },
+            },
+        }
+    </script>
+</head>
+<body class="bg-gray-100 font-sans flex flex-col items-center min-h-screen p-4 md:p-8">
+
+    <div class="w-full max-w-4xl bg-white p-6 md:p-8 rounded-lg shadow-lg">
+        <h1 class="text-2xl md:text-3xl font-bold text-gray-800 mb-4 text-center">
+            Athlete Scoring Data
+        </h1>
+        <p class="text-gray-600 mb-6 text-center" id="pageSubtitle">
+            Select a data source to begin.
+        </p>
+
+        <!-- Data Source Selection -->
+        <div class="mb-4">
+            <label class="block text-sm font-medium text-gray-700 mb-2 text-center">
+                Select Data Source
+            </label>
+            <div class="flex justify-center space-x-2">
+                <button id="racingBtn" class="w-1/2 p-2 rounded-lg font-medium transition-colors duration-150">
+                    Kayak Cross Racing Data
+                </button>
+                <button id="trainingBtn" class="w-1/2 p-2 rounded-lg font-medium transition-colors duration-150">
+                    Kayak Cross Training Data
+                </button>
+            </div>
+        </div>
+
+        <!-- Filter Container -->
+        <div id="filterContainer" class="mb-4 hidden">
+            <label for="athleteFilter" class="block text-sm font-medium text-gray-700 mb-1">
+                Athlete Name
+            </label>
+            <select id="athleteFilter" class="w-full p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <!-- Options will be populated by JS -->
+            </select>
+        </div>
+
+        <!-- Status Message -->
+        <div id="statusMessage" class="text-center text-gray-500 font-medium h-6 mb-4"></div>
+
+        <!-- Table Container -->
+        <div id="tableContainer" class="w-full mt-4 overflow-x-auto">
+            <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50" id="tableHead">
+                    <!-- Header will be populated by JS -->
+                </thead>
+                <tbody class="bg-white divide-y divide-gray-200" id="tableBody">
+                    <!-- Rows will be populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- JavaScript Logic -->
+    <script>
+        // DOM elements
+        const statusMessage = document.getElementById('statusMessage');
+        const tableHead = document.getElementById('tableHead');
+        const tableBody = document.getElementById('tableBody');
+        const filterContainer = document.getElementById('filterContainer');
+        const athleteFilter = document.getElementById('athleteFilter');
+        const pageSubtitle = document.getElementById('pageSubtitle');
+        // const dataSourceSelect = document.getElementById('dataSource'); // Removed
+        const racingBtn = document.getElementById('racingBtn');
+        const trainingBtn = document.getElementById('trainingBtn');
+        
+        // --- Data Source URLs ---
+        const dataSources = {
+            racing: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSQ7RHtleEusmolewK5SU3SSxqhE8ABDUiyxhed2KGuT7-OxYImxh6JYRA7KycsmweWKiCgCLipRXsV/pub?gid=950538350&single=true&output=csv',
+            training: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRzFYBRIroLquk8xaNEd03s43_u7zvHQeEQklKEdjtcM0ojwilsZEo1yjf-TbwPgAN4ZH4mrVCERBhJ/pub?gid=959222868&single=true&output=csv'
+        };
+
+        // --- Tailwind Button Classes ---
+        const activeClasses = ['bg-blue-600', 'text-white', 'shadow-md'];
+        const inactiveClasses = ['bg-gray-200', 'text-gray-700', 'hover:bg-gray-300'];
+
+        // Global variable to hold all parsed data
+        let globalData = [];
+        const filterColumnName = "Which athlete are you scoring?";
+
+        // --- Initialize App ---
+        document.addEventListener('DOMContentLoaded', initializeApp);
+        
+        /**
+         * Sets up initial state and listeners
+         */
+        function initializeApp() {
+            // Add event listener for data source change
+            // dataSourceSelect.addEventListener('change', handleDataSourceChange); // Removed
+            racingBtn.addEventListener('click', () => setDataSource('racing'));
+            trainingBtn.addEventListener('click', () => setDataSource('training'));
+            
+            // Add event listener for the filter dropdown
+            athleteFilter.addEventListener('change', handleFilterChange);
+
+            // Load default data
+            // const defaultUrl = dataSources[dataSourceSelect.value]; // Removed
+            setDataSource('racing'); // Load racing data by default
+        }
+
+        /**
+         * Handles the data source selection change
+         */
+        // function handleDataSourceChange(e) { ... } // Function removed
+
+        /**
+         * Sets the active data source, updates UI, and fetches data
+         * @param {string} source - 'racing' or 'training'
+         */
+        function setDataSource(source) {
+            if (source === 'racing') {
+                // Update button styles
+                racingBtn.classList.add(...activeClasses);
+                racingBtn.classList.remove(...inactiveClasses);
+                trainingBtn.classList.add(...inactiveClasses);
+                trainingBtn.classList.remove(...activeClasses);
+                
+                // Fetch data
+                visualizeData(dataSources.racing);
+            } else if (source === 'training') {
+                // Update button styles
+                trainingBtn.classList.add(...activeClasses);
+                trainingBtn.classList.remove(...inactiveClasses);
+                racingBtn.classList.add(...inactiveClasses);
+                racingBtn.classList.remove(...activeClasses);
+                
+                // Fetch data
+                visualizeData(dataSources.training);
+            }
+        }
+
+        /**
+         * Main function to fetch, parse, and render data
+         * @param {string} sheetUrl - The URL of the CSV to fetch
+         */
+        async function visualizeData(sheetUrl) {
+            // 1. Reset UI to loading state
+            statusMessage.textContent = 'Fetching data...';
+            pageSubtitle.textContent = 'Loading data from your Google Sheet...';
+            tableHead.innerHTML = ''; // Clear table
+            tableBody.innerHTML = '';
+            filterContainer.classList.add('hidden'); // Hide filter
+            athleteFilter.innerHTML = ''; // Clear filter options
+            globalData = []; // Clear old data
+
+            try {
+                // 2. Fetch the data
+                const cacheBustUrl = `${sheetUrl}&t=${new Date().getTime()}`;
+                const response = await fetch(cacheBustUrl);
+                
+                if (!response.ok) {
+                    throw new Error(`Failed to fetch data. Status: ${response.status}`);
+                }
+
+                const csvText = await response.text();
+
+                // 3. Parse the CSV data
+                const { headers, rows } = parseFullCSV(csvText);
+                
+                if (!rows || rows.length === 0) {
+                    throw new Error('Could not parse data or sheet is empty.');
+                }
+                
+                globalData = rows; // Save to global state
+
+                // 4. Populate Filter
+                populateFilter(rows);
+                
+                // 5. Render the table
+                renderTable(headers, rows);
+                
+                // 6. Update UI state
+                statusMessage.textContent = '';
+                pageSubtitle.textContent = 'Data loaded successfully.';
+                filterContainer.classList.remove('hidden');
+
+            } catch (error) {
+                console.error('Error visualizing data:', error);
+                statusMessage.textContent = `Error: ${error.message}`;
+            }
+        }
+
+        /**
+         * Parses the full CSV text into headers and an array of objects
+         * Handles quoted fields containing commas.
+         */
+        function parseFullCSV(text) {
+            try {
+                const lines = text.split('\n');
+                
+                // Helper to parse a single CSV row
+                const parseRow = (rowText) => {
+                    const values = [];
+                    let inQuote = false;
+                    let currentValue = '';
+                    
+                    for (let i = 0; i < rowText.length; i++) {
+                        const char = rowText[i];
+
+                        if (char === '"') {
+                            if (inQuote && rowText[i+1] === '"') {
+                                // Escaped quote (e.g., "a ""b"" c")
+                                currentValue += '"';
+                                i++; // Skip the next quote
+                            } else {
+                                // Toggle quote state
+                                inQuote = !inQuote;
+                            }
+                        } else if (char === ',' && !inQuote) {
+                            // End of a value
+                            values.push(currentValue); 
+                            currentValue = '';
+                        } else {
+                            // Part of a value
+                            currentValue += char;
+                        }
+                    }
+                    // Add the last value
+                    values.push(currentValue);
+                    
+                    // Clean surrounding quotes and trim whitespace
+                    return values.map(v => v.trim().replace(/^"|"$/g, ''));
+                };
+
+                // Get headers from the first line
+                const headers = parseRow(lines[0]);
+                
+                const rows = [];
+                // Process data rows
+                for (let i = 1; i < lines.length; i++) {
+                    const line = lines[i].trim();
+                    if (line) {
+                        const values = parseRow(line);
+                        
+                        // Create an object for the row
+                        const rowObject = headers.reduce((obj, header, index) => {
+                            obj[header] = values[index];
+                            return obj;
+                        }, {});
+                        rows.push(rowObject);
+                    }
+                }
+                
+                return { headers, rows };
+            } catch (e) {
+                console.error("Error parsing CSV:", e);
+                return { headers: [], rows: [] };
+            }
+        }
+
+        /**
+         * Populates the filter dropdown with unique athlete names
+         */
+        function populateFilter(rows) {
+            // Get unique names
+            const athleteNames = [...new Set(rows.map(row => row[filterColumnName]))];
+            
+            // Add the "All" option
+            athleteFilter.innerHTML = '<option value="all">All Athletes</option>';
+            
+            // Add an option for each athlete
+            athleteNames.forEach(name => {
+                if (name) { // Avoid blank names
+                    const option = document.createElement('option');
+                    option.value = name;
+                    option.textContent = name;
+                    athleteFilter.appendChild(option);
+                }
+            });
+        }
+        
+        /**
+         * Handles the filter selection change
+         */
+        function handleFilterChange(e) {
+            const selectedValue = e.target.value;
+            
+            let filteredData;
+            if (selectedValue === 'all') {
+                filteredData = globalData; // Show all
+            } else {
+                filteredData = globalData.filter(row => row[filterColumnName] === selectedValue);
+            }
+            
+            // Re-render the table with the filtered data
+            const headers = globalData.length > 0 ? Object.keys(globalData[0]) : [];
+            renderTable(headers, filteredData);
+        }
+
+        /**
+         * Renders the data table
+         * @param {string[]} headers - Array of header names
+         * @param {object[]} rows - Array of data row objects
+         */
+        function renderTable(headers, rows) {
+            // 1. Clear existing table content
+            tableHead.innerHTML = '';
+            tableBody.innerHTML = '';
+
+            // 2. Create Header Row
+            const headerRow = document.createElement('tr');
+            headers.forEach(header => {
+                const th = document.createElement('th');
+                th.textContent = header;
+                th.className = "px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider";
+                headerRow.appendChild(th);
+            });
+            tableHead.appendChild(headerRow);
+
+            // 3. Create Data Rows
+            if (rows.length === 0) {
+                const tr = document.createElement('tr');
+                const td = document.createElement('td');
+                td.textContent = 'No data matches the filter.';
+                td.colSpan = headers.length;
+                td.className = "px-6 py-4 text-center text-gray-500";
+                tr.appendChild(td);
+                tableBody.appendChild(tr);
+            } else {
+                rows.forEach(row => {
+                    const tr = document.createElement('tr');
+                    headers.forEach(header => {
+                        const td = document.createElement('td');
+                        td.textContent = row[header];
+                        td.className = "px-6 py-4 whitespace-nowrap text-sm text-gray-700";
+                        tr.appendChild(td);
+                    });
+                    tableBody.appendChild(tr);
+                });
+            }
+        }
+    </script>
+</body>
+</html>
+
+
